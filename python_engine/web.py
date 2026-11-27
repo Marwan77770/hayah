@@ -102,48 +102,37 @@ def rules_payload(_body):
     return {**catalog, "source_preview": preview}
 
 
-def make_handler(run, method="POST"):
-    """Build a Vercel-compatible handler class around a callable(body) -> dict."""
+def send_json(h, status, data):
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    h.send_response(status)
+    h.send_header("Content-Type", "application/json; charset=utf-8")
+    h.send_header("Content-Length", str(len(raw)))
+    h.send_header("Cache-Control", "no-store")
+    h.end_headers()
+    h.wfile.write(raw)
 
-    class handler(BaseHTTPRequestHandler):
-        def _send(self, status, data):
-            raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(raw)
 
-        def _handle(self, body):
-            try:
-                self._send(200, run(body))
-            except Exception as exc:  # noqa: BLE001
-                self._send(500, {"error": str(exc) or "Python engine error"})
+def read_body(h):
+    try:
+        length = int(h.headers.get("Content-Length") or 0)
+        if length > 1_000_000:
+            return None
+        body = json.loads(h.rfile.read(length) or b"{}")
+        return body if isinstance(body, dict) else {}
+    except (ValueError, json.JSONDecodeError):
+        return {}
 
-        def do_GET(self):
-            if method != "GET":
-                self._send(405, {"error": "Method not allowed"})
-                return
-            self._handle({})
 
-        def do_POST(self):
-            if method != "POST":
-                self._send(405, {"error": "Method not allowed"})
-                return
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-                if length > 1_000_000:
-                    self._send(413, {"error": "Payload too large"})
-                    return
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(body, dict):
-                    body = {}
-            except (ValueError, json.JSONDecodeError):
-                body = {}
-            self._handle(body)
+def respond(h, run, body):
+    try:
+        send_json(h, 200, run(body))
+    except Exception as exc:  # noqa: BLE001
+        send_json(h, 500, {"error": str(exc) or "Python engine error"})
 
-        def log_message(self, *args):  # silence default logging
-            pass
 
-    return handler
+def handle_post(h, run):
+    body = read_body(h)
+    if body is None:
+        send_json(h, 413, {"error": "Payload too large"})
+        return
+    respond(h, run, body)

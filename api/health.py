@@ -1,8 +1,18 @@
+from http.server import BaseHTTPRequestHandler
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python_engine"))
 
-from web import make_handler  # noqa: E402
+from web import respond, send_json  # noqa: E402
 
-handler = make_handler(lambda _b: {"status": "ok", "pythonEngine": "ready"}, method="GET")
+
+class handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        respond(self, lambda _b: {"status": "ok", "pythonEngine": "ready"}, {})
+
+    def do_POST(self):
+        send_json(self, 405, {"error": "Method not allowed"})
+
+    def log_message(self, *args):
+        pass
